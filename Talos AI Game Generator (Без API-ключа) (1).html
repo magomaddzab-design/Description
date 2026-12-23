@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Talos — AI Game Generator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap');
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #090b14; color: #f8fafc;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      touch-action: none;
+    }
+    input, textarea { user-select: text; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    #viewportCanvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: block; touch-action: none;
+    }
+    .glass {
+      background: rgba(13, 17, 30, 0.84);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Полноэкранный 3D-вьюпорт (100% экрана) -->
+  <canvas id="viewportCanvas"></canvas>
+
+  <!-- Плавающая верхняя строка промпта (сворачиваемая) -->
+  <header id="topBar" class="fixed top-3 left-3 right-3 z-30 flex items-center gap-1.5 sm:gap-2 transition-all duration-200">
+    <form id="promptForm" class="glass flex-1 flex items-center gap-1.5 rounded-2xl p-1.5 shadow-2xl min-w-0">
+      <button id="btnCollapse" type="button" title="Свернуть панель" class="w-8 h-8 rounded-xl hover:bg-white/10 text-slate-300 flex items-center justify-center shrink-0 text-sm cursor-pointer">
+        ▲
+      </button>
+      <input id="aiPrompt" type="text" placeholder="Опиши игру..." class="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-white placeholder-slate-400 px-1.5 focus:outline-none" />
+      <button id="btnGenerate" type="submit" class="px-3 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-indigo-500 hover:brightness-110 active:scale-95 text-slate-950 font-extrabold text-xs whitespace-nowrap shadow-lg shadow-cyan-500/20 shrink-0 cursor-pointer">
+        ✨ Создать
+      </button>
+    </form>
+
+    <button id="btnCodeModal" type="button" title="Вставить и запустить код игры" class="glass h-11 px-3 rounded-2xl flex items-center justify-center gap-1 text-xs font-extrabold text-cyan-200 shadow-2xl hover:bg-white/10 active:scale-95 shrink-0 cursor-pointer whitespace-nowrap">
+      📋 Код
+    </button>
+
+    <button id="btnGfxToggle" type="button" title="Настройки графики" class="glass w-11 h-11 rounded-2xl flex items-center justify-center text-lg shadow-2xl hover:bg-white/10 active:scale-95 shrink-0 cursor-pointer">
+      ⚙
+    </button>
+  </header>
+
+  <!-- Кнопка разворачивания строки промпта, когда она свёрнута -->
+  <button id="btnExpandPrompt" type="button" class="hidden fixed top-3 left-3 z-30 glass px-3.5 py-2 rounded-2xl text-xs font-bold text-cyan-200 shadow-2xl hover:bg-white/10 active:scale-95 cursor-pointer">
+    ✨ Новый промпт
+  </button>
+
+  <!-- Модальное окно вставки и запуска кода -->
+  <div id="codeModal" class="hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="glass rounded-2xl p-4 w-full max-w-lg max-h-[90vh] flex flex-col gap-3 shadow-2xl border border-cyan-400/30">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-black text-cyan-300">📋 Вставить код игры (Talos API)</h2>
+        <button id="btnCloseCodeModal" type="button" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs cursor-pointer">✕</button>
+      </div>
+
+      <textarea id="codeInput" rows="10" spellcheck="false" placeholder="Вставь сюда JavaScript-код игры от ChatGPT, Claude или другого ИИ..." class="mono w-full flex-1 min-h-[180px] rounded-xl bg-slate-950/90 border border-white/15 p-3 text-[11px] leading-relaxed text-emerald-200 placeholder-slate-500 focus:outline-none focus:border-cyan-400 resize-none"></textarea>
+
+      <div class="flex gap-2">
+        <button id="btnPasteClipboard" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-100 font-bold text-xs cursor-pointer">
+          Вставить из буфера
+        </button>
+        <button id="btnRunModalCode" type="button" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 hover:brightness-110 active:scale-95 text-slate-950 font-black text-xs cursor-pointer">
+          ▶ Запустить игру
+        </button>
+      </div>
+
+      <!-- Блок отчёта об ошибках QA -->
+      <div id="qaErrorBox" class="hidden rounded-xl bg-rose-950/70 border border-rose-500/40 p-3 space-y-2 max-h-40 overflow-y-auto">
+        <div class="text-[11px] font-extrabold text-rose-200">Найдены проблемы при проверке (QA):</div>
+        <ul id="qaErrorList" class="text-[11px] text-rose-100 list-disc pl-4 space-y-1"></ul>
+        <button id="btnCopyQAReport" type="button" class="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] cursor-pointer">
+          Скопировать отчёт об ошибках для ИИ
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Выпадающее меню настроек графики и копирования промпта -->
+  <aside id="gfxPanel" class="hidden fixed top-16 right-3 z-40 glass w-[270px] max-w-[92vw] rounded-2xl p-3.5 shadow-2xl flex flex-col gap-3 text-xs">
+    <div class="flex items-center justify-between">
+      <span class="font-extrabold text-cyan-300">Настройки Talos</span>
+      <span id="hudFps" class="mono text-[10px] text-emerald-300">60 FPS</span>
+    </div>
+
+    <!-- Копирование полного системного манифеста -->
+    <button id="btnCopyManifest" type="button" class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 hover:brightness-110 active:scale-95 text-slate-950 font-extrabold text-xs shadow-lg cursor-pointer">
+      📋 Скопировать промпт для ИИ
+    </button>
+
+    <div class="h-px bg-white/10"></div>
+
+    <!-- Пресеты устройства -->
+    <div class="grid grid-cols-3 gap-1.5">
+      <button type="button" data-q="low" class="gfx-preset py-1.5 rounded-xl bg-slate-800/80 border border-white/10 text-[11px] font-bold cursor-pointer">Низкое</button>
+      <button type="button" data-q="medium" class="gfx-preset py-1.5 rounded-xl bg-cyan-500/25 border border-cyan-400/60 text-cyan-100 text-[11px] font-bold cursor-pointer">Среднее</button>
+      <button type="button" data-q="high" class="gfx-preset py-1.5 rounded-xl bg-slate-800/80 border border-white/10 text-[11px] font-bold cursor-pointer">Высокое</button>
+    </div>
+
+    <div class="space-y-2.5">
+      <div>
+        <div class="flex justify-between mb-1 text-[11px]">
+          <span class="text-slate-300">Масштаб</span>
+          <strong id="valScale" class="text-cyan-300 mono">100%</strong>
+        </div>
+        <input id="optScale" type="range" min="50" max="150" step="10" value="100" class="w-full accent-cyan-400" />
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1 text-[11px]">
+          <span class="text-slate-300">Дальность прорисовки</span>
+          <strong id="valDist" class="text-cyan-300 mono">140м</strong>
+        </div>
+        <input id="optDist" type="range" min="40" max="260" step="10" value="140" class="w-full accent-cyan-400" />
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1 text-[11px]">
+          <span class="text-slate-300">Туман (Fog)</span>
+          <strong id="valFog" class="text-cyan-300 mono">0.008</strong>
+        </div>
+        <input id="optFog" type="range" min="0" max="0.03" step="0.002" value="0.008" class="w-full accent-cyan-400" />
+      </div>
+
+      <label class="flex items-center justify-between cursor-pointer text-[11px]">
+        <span class="text-slate-300">Frustum Culling</span>
+        <input id="optFrustum" type="checkbox" checked class="accent-emerald-400 w-4 h-4" />
+      </label>
+      <label class="flex items-center justify-between cursor-pointer text-[11px]">
+        <span class="text-slate-300">Тени</span>
+        <input id="optShadows" type="checkbox" class="accent-emerald-400 w-4 h-4" />
+      </label>
+      <label class="flex items-center justify-between cursor-pointer text-[11px]">
+        <span class="text-slate-300">Свечение (FX)</span>
+        <input id="optFx" type="checkbox" checked class="accent-emerald-400 w-4 h-4" />
+      </label>
+    </div>
+  </aside>
+
+  <!-- Компактный игровой HUD -->
+  <div id="gameHud" class="hidden pointer-events-none fixed top-16 left-3 z-20 glass rounded-xl px-3 py-1.5 text-xs font-extrabold text-cyan-200 mono shadow-lg"></div>
+
+  <!-- Тост-уведомление -->
+  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-2xl text-xs font-bold shadow-2xl opacity-0 transition-opacity duration-200 max-w-[92%] text-center glass text-cyan-200"></div>
+
+  <!-- Мобильный джойстик и кнопки действия -->
+  <div id="mobileGameUI" class="hidden pointer-events-none fixed inset-0 z-20">
+    <div id="joyBase" class="pointer-events-auto fixed left-4 bottom-4 w-24 h-24 rounded-full bg-slate-900/50 border border-white/25 backdrop-blur-sm touch-none flex items-center justify-center">
+      <div id="joyKnob" class="w-10 h-10 rounded-full bg-cyan-400/85 shadow-lg shadow-cyan-500/40 pointer-events-none"></div>
+    </div>
+    <div id="actionButtons" class="pointer-events-auto fixed right-4 bottom-4 flex flex-col gap-2 items-end"></div>
+  </div>
+
+  <!-- Экран победы / поражения -->
+  <div id="endScreen" class="hidden fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass rounded-2xl p-6 text-center max-w-xs w-full shadow-2xl">
+      <h2 id="endTitle" class="text-lg font-black text-white mb-1.5">ИГРА ОКОНЧЕНА</h2>
+      <p id="endText" class="text-xs text-slate-300 mb-4"></p>
+      <button id="btnRestartGame" type="button" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-black text-xs cursor-pointer">
+        Заново
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // === 1. UI ЭЛЕМЕНТЫ И БЕЗОПАСНОЕ КОПИРОВАНИЕ ===
+      const canvas = document.getElementById('viewportCanvas');
+      const topBar = document.getElementById('topBar');
+      const btnExpandPrompt = document.getElementById('btnExpandPrompt');
+      const gfxPanel = document.getElementById('gfxPanel');
+      const codeModal = document.getElementById('codeModal');
+      const codeInput = document.getElementById('codeInput');
+      const qaErrorBox = document.getElementById('qaErrorBox');
+      const qaErrorList = document.getElementById('qaErrorList');
+      const toastEl = document.getElementById('toast');
+      const gameHudEl = document.getElementById('gameHud');
+      const mobileGameUI = document.getElementById('mobileGameUI');
+      const actionButtonsEl = document.getElementById('actionButtons');
+      const endScreenEl = document.getElementById('endScreen');
+      const endTitleEl = document.getElementById('endTitle');
+      const endTextEl = document.getElementById('endText');
+      const hudFpsEl = document.getElementById('hudFps');
+
+      let toastTimer = null;
+      function showToast(msg, isErr) {
+        toastEl.textContent = msg;
+        toastEl.className = 'pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-2xl text-xs font-bold shadow-2xl transition-opacity duration-200 max-w-[92%] text-center ' +
+          (isErr ? 'bg-rose-950/95 border border-rose-400/60 text-rose-100' : 'glass border-cyan-400/40 text-cyan-200');
+        toastEl.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 3500);
+      }
+
+      // Надёжное копирование в буфер обмена (работает и в iFrame / мобильных браузерах)
+      function copyText(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(ta);
+        if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+          return true;
+        }
+        return ok;
+      }
+
+      // Сворачивание / разворачивание строки промпта
+      document.getElementById('btnCollapse').addEventListener('click', () => {
+        topBar.classList.add('hidden');
+        gfxPanel.classList.add('hidden');
+        btnExpandPrompt.classList.remove('hidden');
+      });
+      btnExpandPrompt.addEventListener('click', () => {
+        btnExpandPrompt.classList.add('hidden');
+        topBar.classList.remove('hidden');
+      });
+
+      document.getElementById('btnGfxToggle').addEventListener('click', (e) => {
+        e.stopPropagation();
+        gfxPanel.classList.toggle('hidden');
+      });
+
+      document.getElementById('btnCodeModal').addEventListener('click', () => {
+        gfxPanel.classList.add('hidden');
+        codeModal.classList.remove('hidden');
+      });
+
+      document.getElementById('btnCloseCodeModal').addEventListener('click', () => {
+        codeModal.classList.add('hidden');
+      });
+
+      // === 2. ЯДРО 3D-ДВИЖКА TALOS (THREE.JS) ===
+      const gfx = {
+        scale: 1.0,
+        viewDist: 140,
+        fogDensity: 0.008,
+        frustumCulling: true,
+        shadows: false, // выключены по умолчанию для стабильных 60 FPS на мобильных GPU (Adreno 618 и др.)
+        fx: true
+      };
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0f1429);
+      scene.fog = new THREE.FogExp2(0x0f1429, gfx.fogDensity);
+
+      const camera = new THREE.PerspectiveCamera(68, 1, 0.2, gfx.viewDist);
+      let camYaw = 0.65, camPitch = 0.36, camDist = 24;
+      const camTarget = new THREE.Vector3(0, 2, 0);
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.shadowMap.enabled = gfx.shadows;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+
+      const userGroup = new THREE.Group();
+      scene.add(userGroup);
+
+      scene.add(new THREE.HemisphereLight(0xffeaa7, 0x1e1b4b, 0.85));
+      const sunLight = new THREE.DirectionalLight(0xfff1c9, 1.35);
+      sunLight.position.set(35, 60, 25);
+      sunLight.castShadow = gfx.shadows;
+      sunLight.shadow.mapSize.set(1024, 1024);
+      sunLight.shadow.camera.left = -45;
+      sunLight.shadow.camera.right = 45;
+      sunLight.shadow.camera.top = 45;
+      sunLight.shadow.camera.bottom = -45;
+      scene.add(sunLight);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+      rimLight.position.set(-30, 20, -35);
+      scene.add(rimLight);
+
+      // Процедурная карта окружения (IBL)
+      function buildEnvMap() {
+        try {
+          if (!THREE.PMREMGenerator) return;
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          const envScene = new THREE.Scene();
+          envScene.background = new THREE.Color(0x161b33);
+          envScene.add(new THREE.Mesh(
+            new THREE.SphereGeometry(20, 14, 10),
+            new THREE.MeshBasicMaterial({ color: 0x3b4d8a, side: THREE.BackSide })
+          ));
+          const s1 = new THREE.Mesh(new THREE.BoxGeometry(12, 1, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+          s1.position.set(0, 10, 0);
+          const s2 = new THREE.Mesh(new THREE.BoxGeometry(10, 2, 1), new THREE.MeshBasicMaterial({ color: 0x38e8ff }));
+          s2.position.set(0, 3, -12);
+          envScene.add(s1, s2);
+          scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+          pmrem.dispose();
+        } catch (e) {}
+      }
+      buildEnvMap();
+
+      // Процедурные текстуры 256x256
+      const textureCache = {};
+      function getProceduralTexture(type, baseColorHex) {
+        const key = `${type}_${baseColorHex}`;
+        if (textureCache[key]) return textureCache[key];
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        const css = '#' + new THREE.Color(baseColorHex || 0x38bdf8).getHexString();
+
+        if (type === 'grid') {
+          ctx.fillStyle = '#090d1a';
+          ctx.fillRect(0, 0, 256, 256);
+          ctx.strokeStyle = css;
+          ctx.lineWidth = 3;
+          ctx.globalAlpha = 0.78;
+          for (let i = 0; i <= 256; i += 32) {
+            ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+          }
+        } else if (type === 'bricks') {
+          ctx.fillStyle = css;
+          ctx.fillRect(0, 0, 256, 256);
+          ctx.fillStyle = 'rgba(15,23,42,0.55)';
+          for (let y = 0; y < 256; y += 32) {
+            const offset = (y / 32) % 2 === 0 ? 0 : 16;
+            for (let x = 0; x < 256; x += 48) {
+              ctx.fillRect((x + offset) % 256, y + 4, 38, 22);
+              if (((x + y) % 96) === 0) {
+                ctx.fillStyle = 'rgba(253,224,71,0.85)';
+                ctx.fillRect((x + offset + 6) % 256, y + 8, 10, 14);
+                ctx.fillRect((x + offset + 22) % 256, y + 8, 10, 14);
+                ctx.fillStyle = 'rgba(15,23,42,0.55)';
+              }
+            }
+          }
+        } else {
+          ctx.fillStyle = css;
+          ctx.fillRect(0, 0, 256, 256);
+          for (let i = 0; i < 1600; i++) {
+            ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
+            ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        if (type === 'grid' || type === 'noise') tex.repeat.set(6, 6);
+        textureCache[key] = tex;
+        return tex;
+      }
+
+      // Состояние сцены и систем
+      let updateCallbacks = [];
+      let dynamicMeshes = [];
+      let physicsObjects = [];
+      let collisionPairs = [];
+      let pointLights = [];
+      let tapCallbacks = [];
+      let safeWarnings = [];
+      let playerState = null;
+      let gameEnded = false;
+      let frameCounter = 0;
+      let currentCode = '';
+      let lastQAReportText = '';
+
+      const frustum = new THREE.Frustum();
+      const projScreenMatrix = new THREE.Matrix4();
+      const joyInput = { x: 0, y: 0, active: false, id: null };
+      const keys = {};
+
+      // === 3. ФУНКЦИИ БЕЗОПАСНОСТИ И ЗАПУСКА ===
+      function safeNum(val, fallback, min, max, label) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) {
+          if (label) safeWarnings.push(`${label}: некорректное число (${val}), подставлено ${fallback}`);
+          return fallback;
+        }
+        if (n < min) {
+          if (label) safeWarnings.push(`${label}: ${n} увеличено до минимума ${min}`);
+          return min;
+        }
+        if (n > max) {
+          if (label) safeWarnings.push(`${label}: ${n} ограничено максимумом ${max}`);
+          return max;
+        }
+        return n;
+      }
+
+      function safeColor(val, fallbackHex) {
+        try {
+          if (val === undefined || val === null || val === '') return fallbackHex;
+          return new THREE.Color(val).getHex();
+        } catch (e) {
+          safeWarnings.push(`Некорректный цвет (${val}), использован резервный.`);
+          return fallbackHex;
+        }
+      }
+
+      function createMaterial(matInput, glowLegacy = false) {
+        const d = {
+          color: 0x38bdf8, roughness: 0.45, metalness: 0.15,
+          emissive: 0x000000, emissiveIntensity: 0,
+          transparent: false, opacity: 1, texture: null
+        };
+        if (typeof matInput === 'string' && ['neon', 'metal', 'chrome', 'glass', 'matte'].includes(matInput)) {
+          if (matInput === 'neon') {
+            d.color = 0x38e8ff; d.emissive = 0x38e8ff; d.emissiveIntensity = gfx.fx ? 1.35 : 0.25; d.roughness = 0.2; d.metalness = 0.3;
+          } else if (matInput === 'metal') {
+            d.color = 0x94a3b8; d.metalness = 0.88; d.roughness = 0.28;
+          } else if (matInput === 'chrome') {
+            d.color = 0xe2e8f0; d.metalness = 1.0; d.roughness = 0.08;
+          } else if (matInput === 'glass') {
+            d.color = 0xbae6fd; d.metalness = 0.1; d.roughness = 0.06; d.transparent = true; d.opacity = 0.42;
+          } else if (matInput === 'matte') {
+            d.color = 0x475569; d.roughness = 0.92; d.metalness = 0.02;
+          }
+        } else if (matInput && typeof matInput === 'object') {
+          if (matInput.color !== undefined) d.color = safeColor(matInput.color, d.color);
+          if (matInput.roughness !== undefined) d.roughness = safeNum(matInput.roughness, 0.45, 0, 1, 'mat.roughness');
+          if (matInput.metalness !== undefined) d.metalness = safeNum(matInput.metalness, 0.15, 0, 1, 'mat.metalness');
+          if (matInput.emissive !== undefined) {
+            d.emissive = safeColor(matInput.emissive, 0x000000);
+            d.emissiveIntensity = gfx.fx ? 1.15 : 0.2;
+          }
+          if (matInput.opacity !== undefined) {
+            d.opacity = safeNum(matInput.opacity, 1, 0.05, 1, 'mat.opacity');
+            d.transparent = d.opacity < 1;
+          }
+          if (matInput.texture) d.texture = matInput.texture;
+        } else {
+          d.color = safeColor(matInput, 0x38bdf8);
+          if (glowLegacy && gfx.fx) {
+            d.emissive = d.color;
+            d.emissiveIntensity = 0.65;
+          }
+        }
+        const params = {
+          color: d.color, roughness: d.roughness, metalness: d.metalness,
+          emissive: d.emissive, emissiveIntensity: d.emissiveIntensity,
+          transparent: d.transparent, opacity: d.opacity
+        };
+        if (d.texture) params.map = getProceduralTexture(d.texture, d.color);
+        return new THREE.MeshStandardMaterial(params);
+      }
+
+      function stripCodeFences(raw) {
+        return String(raw || '')
+          .replace(/```[a-z]*\n?/gi, '')
+          .replace(/```/g, '')
+          .trim();
+      }
+
+      function runUserCode(codeStr) {
+        const source = stripCodeFences(typeof codeStr === 'string' ? codeStr : currentCode);
+        currentCode = source;
+        try {
+          const fn = new Function('Talos', source);
+          fn(window.Talos);
+          return { ok: true, error: null, code: source };
+        } catch (err) {
+          const msg = 'Ошибка запуска: ' + err.message;
+          safeWarnings.push(msg);
+          return { ok: false, error: msg, code: source };
+        }
+      }
+
+      // === 4. ПУБЛИЧНЫЙ API WINDOW.TALOS ===
+      window.Talos = {
+        clear() {
+          while (userGroup.children.length > 0) {
+            const obj = userGroup.children.pop();
+            obj.traverse?.(child => {
+              if (child.geometry) child.geometry.dispose();
+              if (child.material) {
+                if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+                else child.material.dispose();
+              }
+            });
+          }
+          pointLights.forEach(l => scene.remove(l));
+          pointLights = [];
+          updateCallbacks = [];
+          dynamicMeshes = [];
+          physicsObjects = [];
+          collisionPairs = [];
+          tapCallbacks = [];
+          safeWarnings = [];
+          frameCounter = 0;
+          gameEnded = false;
+          playerState = null;
+          gameHudEl.classList.add('hidden');
+          gameHudEl.textContent = '';
+          actionButtonsEl.innerHTML = '';
+          mobileGameUI.classList.add('hidden');
+          endScreenEl.classList.add('hidden');
+        },
+
+        sky(colorHex) {
+          const col = new THREE.Color(safeColor(colorHex, 0x0f1429));
+          scene.background = col;
+          if (scene.fog) scene.fog.color.copy(col);
+        },
+
+        fog(density, colorHex) {
+          gfx.fogDensity = safeNum(density, 0.008, 0, 0.03, 'fog.density');
+          document.getElementById('optFog').value = gfx.fogDensity;
+          document.getElementById('valFog').textContent = gfx.fogDensity.toFixed(3);
+          if (colorHex !== undefined) scene.fog.color.setHex(safeColor(colorHex, scene.background.getHex()));
+          applyGraphicsSettings();
+        },
+
+        ground(matInput = { color: 0x262938, texture: 'noise', roughness: 0.9 }, size = 180) {
+          const s = safeNum(size, 180, 10, 400, 'ground.size');
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(s, s), createMaterial(matInput));
+          m.rotation.x = -Math.PI / 2;
+          m.receiveShadow = true;
+          m.name = 'Ground';
+          userGroup.add(m);
+          return m;
+        },
+
+        box(x = 0, y = 0, z = 0, w = 2, h = 2, d = 2, matInput = 0x38bdf8, glow = false) {
+          const px = safeNum(x, 0, -250, 250, 'box.x');
+          const py = safeNum(y, 0, -50, 200, 'box.y');
+          const pz = safeNum(z, 0, -250, 250, 'box.z');
+          const bw = safeNum(w, 2, 0.1, 80, 'box.w');
+          const bh = safeNum(h, 2, 0.1, 120, 'box.h');
+          const bd = safeNum(d, 2, 0.1, 80, 'box.d');
+
+          const geo = new THREE.BoxGeometry(bw, bh, bd);
+          geo.translate(0, bh / 2, 0);
+          const m = new THREE.Mesh(geo, createMaterial(matInput, glow));
+          m.position.set(px, py, pz);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          m.name = 'Box';
+          userGroup.add(m);
+          dynamicMeshes.push(m);
+          return m;
+        },
+
+        sphere(x = 0, y = 0, z = 0, r = 1, matInput = 0xfacc15, glow = false) {
+          const px = safeNum(x, 0, -250, 250, 'sphere.x');
+          const py = safeNum(y, 0, -50, 200, 'sphere.y');
+          const pz = safeNum(z, 0, -250, 250, 'sphere.z');
+          const rad = safeNum(r, 1, 0.1, 40, 'sphere.r');
+
+          const geo = new THREE.SphereGeometry(rad, 20, 16);
+          geo.translate(0, rad, 0);
+          const m = new THREE.Mesh(geo, createMaterial(matInput, glow));
+          m.position.set(px, py, pz);
+          m.castShadow = true;
+          m.receiveShadow = true;
+          m.name = 'Sphere';
+          userGroup.add(m);
+          dynamicMeshes.push(m);
+          return m;
+        },
+
+        light(x = 0, y = 5, z = 0, colorHex = 0x38e8ff, intensity = 2.0) {
+          if (pointLights.length >= 6) {
+            safeWarnings.push('Лимит точечных источников света (6) достигнут для защиты FPS.');
+            return null;
+          }
+          const l = new THREE.PointLight(
+            safeColor(colorHex, 0x38e8ff),
+            safeNum(intensity, 2, 0.1, 8, 'light.intensity'),
+            32, 1.5
+          );
+          l.position.set(safeNum(x, 0, -200, 200), safeNum(y, 5, 0.2, 80), safeNum(z, 0, -200, 200));
+          scene.add(l);
+          pointLights.push(l);
+          return l;
+        },
+
+        player(type = 'tps', opts = {}) {
+          const mode = ['fps', 'tps', 'car'].includes(type) ? type : 'tps';
+          const color = opts.color || (mode === 'car' ? '#ef4444' : '#38e8ff');
+          const speed = safeNum(opts.speed, mode === 'car' ? 14 : 9, 2, 40, 'player.speed');
+          const mesh = mode === 'car'
+            ? this.box(opts.x || 0, 0, opts.z || 10, 2.0, 1.0, 3.8, { color, roughness: 0.25, metalness: 0.65 })
+            : this.box(opts.x || 0, 0, opts.z || 10, 1.0, 2.0, 1.0, { color, roughness: 0.35, metalness: 0.3 });
+          mesh.name = 'Player_' + mode;
+          mesh.visible = mode !== 'fps';
+          mesh.vy = 0;
+          mesh.grounded = true;
+          playerState = { mesh, mode, speed, yaw: 0 };
+          this.physics(mesh, { gravity: true, solid: false });
+          mobileGameUI.classList.remove('hidden');
+          return mesh;
+        },
+
+        physics(obj, opts = {}) {
+          if (!obj) return obj;
+          physicsObjects.push({
+            obj,
+            gravity: Boolean(opts.gravity),
+            solid: Boolean(opts.solid),
+            vy: 0
+          });
+          return obj;
+        },
+
+        onCollide(objA, objB, fn) {
+          if (!objA || !objB || typeof fn !== 'function') return;
+          collisionPairs.push({ a: objA, b: objB, fn, cooldown: 0 });
+        },
+
+        button(label, fn) {
+          if (typeof fn !== 'function') return null;
+          mobileGameUI.classList.remove('hidden');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = label || 'ДЕЙСТВИЕ';
+          btn.className = 'px-4 py-2.5 rounded-2xl bg-indigo-600/85 hover:bg-indigo-500 active:scale-95 border border-cyan-300/60 text-white font-black text-xs shadow-lg backdrop-blur-sm touch-none cursor-pointer';
+          btn.addEventListener('pointerdown', (e) => { e.stopPropagation(); fn(); });
+          actionButtonsEl.appendChild(btn);
+          return btn;
+        },
+
+        onTap(fn) {
+          if (typeof fn === 'function') tapCallbacks.push(fn);
+        },
+
+        hud(text) {
+          gameHudEl.textContent = String(text ?? '');
+          gameHudEl.classList.remove('hidden');
+        },
+
+        win(text = 'Победа!') {
+          gameEnded = true;
+          endTitleEl.textContent = 'ПОБЕДА!';
+          endTitleEl.className = 'text-lg font-black text-emerald-300 mb-1.5';
+          endTextEl.textContent = text;
+          endScreenEl.classList.remove('hidden');
+        },
+
+        gameOver(text = 'Попробуйте ещё раз!') {
+          gameEnded = true;
+          endTitleEl.textContent = 'ИГРА ОКОНЧЕНА';
+          endTitleEl.className = 'text-lg font-black text-rose-400 mb-1.5';
+          endTextEl.textContent = text;
+          endScreenEl.classList.remove('hidden');
+        },
+
+        placeOnTop(objA, objB, gap = 0) {
+          if (!objA || !objB) {
+            safeWarnings.push('placeOnTop: не передан objA или objB');
+            return objA;
+          }
+          objB.updateMatrixWorld(true);
+          const boxB = new THREE.Box3().setFromObject(objB);
+          objA.position.set(objB.position.x, boxB.max.y + safeNum(gap, 0, -10, 50, 'placeOnTop.gap'), objB.position.z);
+          return objA;
+        },
+
+        spawnNear(objA, target, distance = 4, angle = 0) {
+          if (!objA || !target) {
+            safeWarnings.push('spawnNear: не передан objA или target');
+            return objA;
+          }
+          const d = safeNum(distance, 4, 0.5, 100, 'spawnNear.distance');
+          const a = safeNum(angle, 0, -Math.PI * 4, Math.PI * 4, 'spawnNear.angle');
+          objA.position.set(
+            target.position.x + Math.sin(a) * d,
+            target.position.y,
+            target.position.z + Math.cos(a) * d
+          );
+          return objA;
+        },
+
+        city(blocks = 4, spacing = 14) {
+          const safeBlocks = Math.floor(safeNum(blocks, 4, 1, 10, 'city.blocks'));
+          const safeSpacing = safeNum(spacing, 14, 6, 40, 'city.spacing');
+          const colors = [0x334155, 0x475569, 0x1e293b, 0x3b3556, 0x2d3b4e];
+          const half = Math.floor(safeBlocks / 2);
+          let count = 0;
+          for (let gx = -half; gx <= half; gx++) {
+            for (let gz = -half; gz <= half; gz++) {
+              if (gx === 0 && gz === 0) continue;
+              if (count >= 100) {
+                safeWarnings.push(`city(${blocks}) урезано до 100 зданий для защиты FPS`);
+                return;
+              }
+              const h = 6 + ((Math.abs(gx * 7 + gz * 13)) % 14);
+              const col = colors[Math.abs(gx + gz * 2) % colors.length];
+              this.box(gx * safeSpacing, 0, gz * safeSpacing, 6.5, h, 6.5, {
+                color: col, texture: 'bricks', roughness: 0.72, metalness: 0.12
+              });
+              count++;
+            }
+          }
+        },
+
+        getSceneSummary() {
+          camera.updateMatrixWorld(true);
+          const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+          projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+          frustum.setFromProjectionMatrix(projScreenMatrix);
+
+          let visibleCount = 0;
+          let floatingCount = 0;
+          const items = [];
+          const sampleLimit = 18;
+
+          for (let i = 0; i < dynamicMeshes.length; i++) {
+            const m = dynamicMeshes[i];
+            m.updateMatrixWorld(true);
+            const bb = new THREE.Box3().setFromObject(m);
+            const inView = frustum.intersectsBox(bb);
+            if (inView) visibleCount++;
+            if (bb.min.y > 15) floatingCount++;
+            if (i < sampleLimit) {
+              items.push(`- ${m.name}#${i}: pos(${m.position.x.toFixed(1)}, ${m.position.y.toFixed(1)}, ${m.position.z.toFixed(1)}) boxY[${bb.min.y.toFixed(1)}..${bb.max.y.toFixed(1)}] ${inView ? '[В КАДРЕ]' : '[СКРЫТ]'}`);
+            }
+          }
+          if (dynamicMeshes.length > sampleLimit) {
+            items.push(`... и ещё ${dynamicMeshes.length - sampleLimit} объектов`);
+          }
+
+          return [
+            `КАМЕРА: pos(${camera.position.x.toFixed(1)}, ${camera.position.y.toFixed(1)}, ${camera.position.z.toFixed(1)}) dir(${dir.x.toFixed(2)}, ${dir.y.toFixed(2)}, ${dir.z.toFixed(2)})`,
+            `ОБЪЕКТЫ: всего=${dynamicMeshes.length}, в_кадре=${visibleCount}, высоко_в_воздухе(>15м)=${floatingCount}`,
+            `ПРЕДУПРЕЖДЕНИЯ_API: ${safeWarnings.length}`,
+            ...safeWarnings.map(w => `! ${w}`),
+            'СПИСОК:',
+            ...items
+          ].join('\n');
+        },
+
+        onUpdate(fn) {
+          if (typeof fn === 'function') updateCallbacks.push({ fn, active: true });
+        }
+      };
+
+      // === 5. СИСТЕМНЫЙ МАНИФЕСТ (ENGINE_PROMPT) И ЛОКАЛЬНЫЙ QA ===
+      const ENGINE_PROMPT = `Ты — разработчик 3D-игр на движке Talos Engine.
+Пиши ТОЛЬКО чистый JavaScript-код без markdown (\`\`\`) и без лишних объяснений.
+
+МАНИФЕСТ TALOS API (v3.0):
+- Talos.clear() — обязательно вызывай первой строкой.
+- Talos.sky(hexColor), Talos.fog(density, hexColor) — обязательно вызывай fog (чтобы край карты не обрывался).
+- Talos.ground(mat, size=180) — земля на y=0. mat: цвет '#1e293b', пресет ('matte','neon','metal','chrome','glass') или { color, roughness, metalness, emissive, texture: 'grid'|'bricks'|'noise' }.
+- Talos.box(x, y, z, w, h, d, mat, glow=false) — якорь по нижней грани (y=0 стоит на земле).
+- Talos.sphere(x, y, z, r, mat, glow=false) — якорь по нижней точке.
+- Talos.placeOnTop(objA, objB, gap=0), Talos.spawnNear(objA, target, distance=4, angle=0).
+- Talos.city(blocks=4, spacing=14) — город с окнами (лимит 100 зданий).
+- Talos.light(x, y, z, color, intensity=2) — точечный источник света (лимит 6).
+- Talos.player(type='tps', opts={ x:0, z:12, speed:9, color:'#38e8ff' }) — игрок с камерой и джойстиком ('fps' | 'tps' | 'car').
+- Talos.physics(obj, { gravity:true, solid:true }) — гравитация и пол.
+- Talos.onCollide(objA, objB, fn) — событие столкновения.
+- Talos.button(label, fn) — мобильная кнопка действия (например, 'ПРЫЖОК').
+- Talos.hud(text) — текст/счётчик поверх экрана.
+- Talos.win(text) / Talos.gameOver(text) — финальный экран.
+- Talos.onUpdate((t, dt) => { ... }) — игровой цикл.
+
+ЭТАЛОННЫЙ ПРИМЕР (Неон-аркада):
+Talos.clear();
+Talos.sky('#090d1a');
+Talos.fog(0.01, '#090d1a');
+Talos.ground({ color: '#38bdf8', texture: 'grid', roughness: 0.25, metalness: 0.6 }, 200);
+Talos.city(4, 15);
+Talos.light(0, 6, 0, '#38e8ff', 2.5);
+const p = Talos.player('tps', { x: 0, z: 10, speed: 9 });
+const coin = Talos.sphere(0, 0, 2, 0.9, 'neon');
+let score = 0;
+Talos.hud('Очки: 0');
+Talos.button('ПРЫЖОК', () => { if (p.grounded) p.vy = 10; });
+Talos.onCollide(p, coin, () => {
+  score++;
+  Talos.hud('Очки: ' + score);
+  coin.position.set((Math.random()-0.5)*16, 0, (Math.random()-0.5)*16);
+  if (score >= 5) Talos.win('Собрано 5 кристаллов!');
+});
+Talos.onUpdate((t, dt) => { coin.rotation.y += dt * 2; });
+
+ПРАВИЛА: Не используй alert(), confirm(), while(true).`;
+
+      function runSilentQA(code) {
+        const issues = [];
+        if (!code.includes('Talos.clear')) {
+          issues.push('Отсутствует Talos.clear() в начале кода.');
+        }
+        if (!code.includes('Talos.fog')) {
+          issues.push('Не задан Talos.fog() — край карты может обрываться.');
+        }
+        if (/while\s*\(\s*true\s*\)/.test(code)) {
+          issues.push('Обнаружен бесконечный цикл while(true).');
+        }
+        if (/alert\s*\(|confirm\s*\(/.test(code)) {
+          issues.push('Использован alert()/confirm().');
+        }
+        try {
+          new Function('Talos', code);
+        } catch (err) {
+          issues.push('Синтаксическая ошибка: ' + err.message);
+        }
+
+        const summary = window.Talos.getSceneSummary();
+        if (dynamicMeshes.length === 0) {
+          issues.push('Пустая сцена: 0 объектов создано.');
+        } else {
+          const visMatch = summary.match(/в_кадре=(\d+)/);
+          if (visMatch && Number(visMatch[1]) === 0) {
+            issues.push('Камера смотрит в пустоту (0 объектов в кадре).');
+          }
+          const floatMatch = summary.match(/высоко_в_воздухе\(>15м\)=(\d+)/);
+          if (floatMatch && Number(floatMatch[1]) > 0) {
+            issues.push(`Найдены объекты, висящие слишком высоко (>15м): ${floatMatch[1]}`);
+          }
+        }
+        if (safeWarnings.length > 0) {
+          safeWarnings.forEach(w => issues.push('Предупреждение API: ' + w));
+        }
+        return { issues, summary };
+      }
+
+      // Копирование манифеста из меню «⚙»
+      document.getElementById('btnCopyManifest').addEventListener('click', () => {
+        copyText(ENGINE_PROMPT);
+        showToast('Промпт с Talos API скопирован! Вставь его в любой чат с ИИ.');
+      });
+
+      // Верхняя строка «Опиши игру» -> «✨ Создать» копирует готовый промпт с идеей игры
+      document.getElementById('promptForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const idea = document.getElementById('aiPrompt').value.trim();
+        const fullPrompt = idea
+          ? `${ENGINE_PROMPT}\n\nЗАДАЧА ОТ ПОЛЬЗОВАТЕЛЯ:\nСделай игру: ${idea}`
+          : ENGINE_PROMPT;
+        copyText(fullPrompt);
+        showToast('Промпт скопирован! Вставь его в любой чат с ИИ и верни код в кнопку 📋 Код');
+      });
+
+      // Вставка из буфера в модальном окне «📋 Код»
+      document.getElementById('btnPasteClipboard').addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            const txt = await navigator.clipboard.readText();
+            if (txt) {
+              codeInput.value = txt;
+              showToast('Код вставлен из буфера!');
+              return;
+            }
+          }
+        } catch (e) {}
+        codeInput.focus();
+        showToast('Зажми поле ввода и нажми «Вставить»');
+      });
+
+      // Запуск кода из модального окна «📋 Код» + QA проверка
+      document.getElementById('btnRunModalCode').addEventListener('click', () => {
+        const raw = codeInput.value.trim();
+        if (!raw) {
+          showToast('Сначала вставь код игры!', true);
+          return;
+        }
+        const res = runUserCode(raw);
+        const qa = runSilentQA(res.code);
+
+        if (!res.ok || qa.issues.length > 0) {
+          const allIssues = res.ok ? qa.issues : [res.error, ...qa.issues];
+          qaErrorList.innerHTML = allIssues.map(i => `<li>${i}</li>`).join('');
+          qaErrorBox.classList.remove('hidden');
+          lastQAReportText = `Исправь этот код для движка Talos Engine:\n${res.code}\n\nОшибки и замечания QA:\n${allIssues.map(i => '- ' + i).join('\n')}\n\nДамп сцены (getSceneSummary):\n${qa.summary}`;
+          showToast(`Запущено с замечаниями (${allIssues.length})`, true);
+        } else {
+          qaErrorBox.classList.add('hidden');
+          qaErrorList.innerHTML = '';
+          lastQAReportText = '';
+          codeModal.classList.add('hidden');
+          showToast('Игра успешно запущена! (0 ошибок QA)');
+        }
+      });
+
+      // Копирование отчёта об ошибках QA для отправки обратно в чат с ИИ
+      document.getElementById('btnCopyQAReport').addEventListener('click', () => {
+        if (!lastQAReportText) return;
+        copyText(lastQAReportText);
+        showToast('Отчёт об ошибках скопирован! Отправь его в чат с ИИ.');
+      });
+
+      // === 6. ГРАФИКА, КАМЕРА, ДЖОЙСТИК И РЕНДЕР ===
+      function applyGraphicsSettings() {
+        const w = Math.max(1, window.innerWidth);
+        const h = Math.max(1, window.innerHeight);
+        camera.aspect = w / h;
+        camera.far = gfx.viewDist;
+        camera.updateProjectionMatrix();
+
+        // Ограничение DPR до 1.5 для стабильных 60 FPS на мобильных GPU (в т.ч. Adreno 618)
+        const baseDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        renderer.setPixelRatio(baseDpr * gfx.scale);
+        renderer.setSize(w, h, false);
+        renderer.shadowMap.enabled = gfx.shadows;
+        sunLight.castShadow = gfx.shadows;
+
+        const forcedFog = gfx.viewDist <= 90;
+        const effectiveFog = forcedFog ? Math.max(gfx.fogDensity, 0.016) : gfx.fogDensity;
+        scene.fog = new THREE.FogExp2(scene.background.getHex(), effectiveFog);
+      }
+
+      document.getElementById('optScale').addEventListener('input', (e) => {
+        gfx.scale = Number(e.target.value) / 100;
+        document.getElementById('valScale').textContent = e.target.value + '%';
+        applyGraphicsSettings();
+      });
+      document.getElementById('optDist').addEventListener('input', (e) => {
+        gfx.viewDist = Number(e.target.value);
+        document.getElementById('valDist').textContent = e.target.value + 'м';
+        applyGraphicsSettings();
+      });
+      document.getElementById('optFog').addEventListener('input', (e) => {
+        gfx.fogDensity = Number(e.target.value);
+        document.getElementById('valFog').textContent = gfx.fogDensity.toFixed(3);
+        applyGraphicsSettings();
+      });
+      document.getElementById('optFrustum').addEventListener('change', (e) => { gfx.frustumCulling = e.target.checked; });
+      document.getElementById('optShadows').addEventListener('change', (e) => { gfx.shadows = e.target.checked; applyGraphicsSettings(); });
+      document.getElementById('optFx').addEventListener('change', (e) => { gfx.fx = e.target.checked; runUserCode(currentCode); });
+
+      document.querySelectorAll('.gfx-preset').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const q = btn.dataset.q;
+          document.querySelectorAll('.gfx-preset').forEach(b => {
+            b.className = 'gfx-preset py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer ' +
+              (b === btn ? 'bg-cyan-500/25 border-cyan-400/60 text-cyan-100' : 'bg-slate-800/80 border-white/10 text-slate-200');
+          });
+          if (q === 'low') {
+            gfx.scale = 0.6; gfx.viewDist = 70; gfx.fogDensity = 0.018; gfx.shadows = false; gfx.fx = false;
+          } else if (q === 'medium') {
+            gfx.scale = 1.0; gfx.viewDist = 140; gfx.fogDensity = 0.008; gfx.shadows = false; gfx.fx = true;
+          } else {
+            gfx.scale = 1.3; gfx.viewDist = 240; gfx.fogDensity = 0.004; gfx.shadows = true; gfx.fx = true;
+          }
+          document.getElementById('optScale').value = Math.round(gfx.scale * 100);
+          document.getElementById('valScale').textContent = Math.round(gfx.scale * 100) + '%';
+          document.getElementById('optDist').value = gfx.viewDist;
+          document.getElementById('valDist').textContent = gfx.viewDist + 'м';
+          document.getElementById('optFog').value = gfx.fogDensity;
+          document.getElementById('valFog').textContent = gfx.fogDensity.toFixed(3);
+          document.getElementById('optShadows').checked = gfx.shadows;
+          document.getElementById('optFx').checked = gfx.fx;
+          applyGraphicsSettings();
+          showToast('Пресет: ' + q.toUpperCase());
+        });
+      });
+
+      // Управление камерой и джойстиком
+      let dragging = false, lastX = 0, lastY = 0;
+      canvas.addEventListener('pointerdown', (e) => {
+        dragging = true; lastX = e.clientX; lastY = e.clientY;
+        canvas.setPointerCapture?.(e.pointerId);
+        tapCallbacks.forEach(fn => { try { fn(e); } catch (_) {} });
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        camYaw -= (e.clientX - lastX) * 0.007;
+        camPitch = Math.max(0.08, Math.min(1.42, camPitch + (e.clientY - lastY) * 0.007));
+        lastX = e.clientX; lastY = e.clientY;
+      });
+      canvas.addEventListener('pointerup', () => { dragging = false; });
+      canvas.addEventListener('wheel', (e) => {
+        camDist = Math.max(6, Math.min(75, camDist + e.deltaY * 0.03));
+      }, { passive: true });
+
+      const joyBase = document.getElementById('joyBase');
+      const joyKnob = document.getElementById('joyKnob');
+      function updateJoy(cxIn, cyIn) {
+        const r = joyBase.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const maxR = r.width * 0.35;
+        let dx = cxIn - cx, dy = cyIn - cy;
+        const len = Math.hypot(dx, dy);
+        if (len > maxR) { dx = (dx / len) * maxR; dy = (dy / len) * maxR; }
+        joyInput.x = dx / maxR; joyInput.y = dy / maxR;
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      }
+      const resetJoy = () => {
+        joyInput.active = false; joyInput.id = null; joyInput.x = 0; joyInput.y = 0;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+      };
+      joyBase.addEventListener('pointerdown', (e) => {
+        e.stopPropagation(); joyInput.active = true; joyInput.id = e.pointerId;
+        joyBase.setPointerCapture?.(e.pointerId); updateJoy(e.clientX, e.clientY);
+      });
+      joyBase.addEventListener('pointermove', (e) => {
+        if (!joyInput.active || e.pointerId !== joyInput.id) return;
+        e.stopPropagation(); updateJoy(e.clientX, e.clientY);
+      });
+      joyBase.addEventListener('pointerup', resetJoy);
+      joyBase.addEventListener('pointercancel', resetJoy);
+
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+      document.getElementById('btnRestartGame').addEventListener('click', () => runUserCode(currentCode));
+
+      // Главный цикл
+      const clock = new THREE.Clock();
+      let fpsFrames = 0, fpsTimer = 0;
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const t = clock.elapsedTime;
+
+        if (playerState && !gameEnded) {
+          const p = playerState.mesh;
+          const fx = -Math.sin(camYaw), fz = -Math.cos(camYaw);
+          const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
+          const moveFwd = (keys['KeyW'] ? 1 : 0) - (keys['KeyS'] ? 1 : 0) - joyInput.y;
+          const moveSide = (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0) + joyInput.x;
+          if (Math.abs(moveFwd) > 0.05 || Math.abs(moveSide) > 0.05) {
+            p.position.x += (fx * moveFwd + rx * moveSide) * playerState.speed * dt;
+            p.position.z += (fz * moveFwd + rz * moveSide) * playerState.speed * dt;
+            p.rotation.y = camYaw;
+          }
+          if (playerState.mode === 'fps') {
+            camera.position.set(p.position.x, p.position.y + 1.75, p.position.z);
+            camera.lookAt(
+              p.position.x - Math.sin(camYaw) * 10,
+              p.position.y + 1.75 - Math.sin(camPitch - 0.36) * 6,
+              p.position.z - Math.cos(camYaw) * 10
+            );
+          } else {
+            const dist = playerState.mode === 'car' ? 11 : 9;
+            camera.position.set(
+              p.position.x + Math.sin(camYaw) * Math.cos(camPitch) * dist,
+              p.position.y + 2.2 + Math.sin(camPitch) * dist,
+              p.position.z + Math.cos(camYaw) * Math.cos(camPitch) * dist
+            );
+            camera.lookAt(p.position.x, p.position.y + 1.2, p.position.z);
+          }
+        } else {
+          camera.position.set(
+            camTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+            camTarget.y + Math.sin(camPitch) * camDist,
+            camTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
+          );
+          camera.lookAt(camTarget);
+        }
+
+        if (!gameEnded) {
+          for (let i = 0; i < physicsObjects.length; i++) {
+            const po = physicsObjects[i];
+            if (!po.gravity) continue;
+            const o = po.obj;
+            const curVy = (o.vy !== undefined ? o.vy : po.vy) - 24 * dt;
+            o.position.y += curVy * dt;
+            if (o.position.y <= 0) {
+              o.position.y = 0; po.vy = 0;
+              if (o.vy !== undefined) o.vy = 0;
+              o.grounded = true;
+            } else {
+              po.vy = curVy;
+              if (o.vy !== undefined) o.vy = curVy;
+              o.grounded = false;
+            }
+          }
+
+          for (let i = 0; i < collisionPairs.length; i++) {
+            const cp = collisionPairs[i];
+            if (cp.cooldown > 0) { cp.cooldown -= dt; continue; }
+            if (new THREE.Box3().setFromObject(cp.a).intersectsBox(new THREE.Box3().setFromObject(cp.b))) {
+              cp.cooldown = 0.25;
+              try { cp.fn(cp.a, cp.b); } catch (err) {
+                safeWarnings.push('Ошибка в onCollide: ' + err.message);
+              }
+            }
+          }
+
+          for (let i = 0; i < updateCallbacks.length; i++) {
+            const entry = updateCallbacks[i];
+            if (!entry.active) continue;
+            try {
+              entry.fn(t, dt);
+            } catch (err) {
+              entry.active = false;
+              safeWarnings.push(`Ошибка на кадре ${frameCounter}: ${err.message}`);
+            }
+          }
+          frameCounter++;
+        }
+
+        if (gfx.frustumCulling) {
+          camera.updateMatrixWorld();
+          projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+          frustum.setFromProjectionMatrix(projScreenMatrix);
+          for (let i = 0; i < dynamicMeshes.length; i++) {
+            const m = dynamicMeshes[i];
+            if (playerState && playerState.mode === 'fps' && m === playerState.mesh) continue;
+            m.visible = frustum.intersectsBox(new THREE.Box3().setFromObject(m));
+          }
+        }
+
+        renderer.render(scene, camera);
+
+        fpsFrames++; fpsTimer += dt;
+        if (fpsTimer >= 0.4) {
+          hudFpsEl.textContent = Math.round(fpsFrames / fpsTimer) + ' FPS';
+          fpsFrames = 0; fpsTimer = 0;
+        }
+      }
+
+      // Стартовая игра: 3D-Гонка по неоновому шоссе
+      const DEFAULT_GAME = `Talos.clear();
+Talos.sky('#060914');
+Talos.fog(0.014, '#060914');
+Talos.ground({ color: '#1e293b', texture: 'grid', roughness: 0.35, metalness: 0.45 }, 260);
+Talos.light(0, 10, 0, '#38e8ff', 2.8);
+Talos.light(0, 8, -28, '#f43f5e', 2.2);
+
+// Игрок-машинка
+const car = Talos.player('car', { x: 0, z: 12, speed: 15, color: '#ef4444' });
+
+// Неоновая дорога и отбойники
+Talos.box(0, -0.05, -20, 14, 0.1, 180, { color: '#0f172a', roughness: 0.8 });
+const leftWalls = [];
+const rightWalls = [];
+for (let i = 0; i < 12; i++) {
+  const z = 40 - i * 14;
+  leftWalls.push(Talos.box(-8, 0, z, 0.7, 1.4, 8, 'neon'));
+  rightWalls.push(Talos.box(8, 0, z, 0.7, 1.4, 8, { color: '#f43f5e', emissive: '#f43f5e', roughness: 0.3 }));
+}
+
+// Препятствия (трафик) и бонус-кристаллы
+const enemies = [
+  Talos.box(-4, 0, -25, 2.0, 1.2, 4.0, { color: '#a855f7', roughness: 0.3, metalness: 0.7 }),
+  Talos.box(0, 0, -55, 2.0, 1.2, 4.0, { color: '#eab308', roughness: 0.3, metalness: 0.7 }),
+  Talos.box(4, 0, -85, 2.0, 1.2, 4.0, { color: '#22c55e', roughness: 0.3, metalness: 0.7 })
+];
+const orb = Talos.sphere(0, 0, -40, 0.9, 'neon');
+
+let speed = 26;
+let nitro = 0;
+let dist = 0;
+let score = 0;
+let alive = true;
+
+Talos.hud('Скорость: 130 км/ч | Счёт: 0');
+Talos.button('НИТРО', () => {
+  if (nitro <= 0 && alive) nitro = 2.0;
+});
+
+function resetEnemy(e, zOffset) {
+  const lanes = [-4.2, 0, 4.2];
+  e.position.set(lanes[Math.floor(Math.random() * lanes.length)], 0, zOffset);
+}
+
+enemies.forEach(e => {
+  Talos.onCollide(car, e, () => {
+    if (!alive) return;
+    alive = false;
+    Talos.gameOver('Авария! Счёт: ' + score + ' | Дистанция: ' + Math.floor(dist) + ' м');
+  });
+});
+
+Talos.onCollide(car, orb, () => {
+  score += 100;
+  speed = Math.min(55, speed + 1.5);
+  const lanes = [-4.2, 0, 4.2];
+  orb.position.set(lanes[Math.floor(Math.random() * lanes.length)], 0, -90 - Math.random() * 40);
+});
+
+Talos.onUpdate((t, dt) => {
+  if (!alive) return;
+
+  car.position.x = Math.max(-5.8, Math.min(5.8, car.position.x));
+  car.position.z = 12;
+
+  const curSpeed = nitro > 0 ? speed * 1.65 : speed;
+  if (nitro > 0) nitro = Math.max(0, nitro - dt);
+  dist += curSpeed * dt * 0.5;
+  score += Math.round(curSpeed * dt * 0.2);
+
+  for (let i = 0; i < leftWalls.length; i++) {
+    leftWalls[i].position.z += curSpeed * dt;
+    rightWalls[i].position.z += curSpeed * dt;
+    if (leftWalls[i].position.z > 40) {
+      leftWalls[i].position.z -= 168;
+      rightWalls[i].position.z -= 168;
+    }
+  }
+
+  for (let i = 0; i < enemies.length; i++) {
+    enemies[i].position.z += curSpeed * dt * 0.92;
+    if (enemies[i].position.z > 28) {
+      resetEnemy(enemies[i], -75 - Math.random() * 55);
+    }
+  }
+
+  orb.position.z += curSpeed * dt;
+  orb.position.y = 0.5 + Math.sin(t * 4) * 0.25;
+  orb.rotation.y += dt * 3;
+  if (orb.position.z > 28) {
+    const lanes = [-4.2, 0, 4.2];
+    orb.position.set(lanes[Math.floor(Math.random() * lanes.length)], 0, -85 - Math.random() * 40);
+  }
+
+  const kmh = Math.round(curSpeed * 5);
+  Talos.hud((nitro > 0 ? '⚡ НИТРО! ' : '') + kmh + ' км/ч | ' + Math.floor(dist) + ' м | Счёт: ' + score);
+  if (dist >= 1500) {
+    alive = false;
+    Talos.win('Финиш! Ты прошёл трассу 1500 м. Счёт: ' + score);
+  }
+});`;
+
+      codeInput.value = DEFAULT_GAME;
+
+      window.addEventListener('resize', applyGraphicsSettings);
+      window.onload = () => {
+        applyGraphicsSettings();
+        runUserCode(DEFAULT_GAME);
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>
